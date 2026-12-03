@@ -1019,7 +1019,27 @@ const uninstallCmd = `powershell -ExecutionPolicy Bypass -NoProfile -Command "ir
 $("#install-cmd").textContent = installCmd;
 $("#uninstall-cmd").textContent = uninstallCmd;
 $("#viewer-url").textContent = `http://${location.host}/captions/<nome-riunione>`;
-async function copyText(text, done) { try { await navigator.clipboard.writeText(text); snack(done); } catch (e) { snack("Impossibile copiare. Seleziona il comando e copialo manualmente."); } }
+async function copyText(text, done) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      snack(done);
+      return;
+    }
+  } catch (e) {}
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) {}
+  ta.remove();
+  if (ok) snack(done);
+  else snack("Impossibile copiare. Seleziona il comando e premi Ctrl+C.");
+}
 $("#copy-install").onclick = () => copyText(installCmd, "Comando di installazione copiato. Incollalo in PowerShell sul nuovo computer.");
 $("#copy-uninstall").onclick = () => copyText(uninstallCmd, "Comando di rimozione copiato");
 $("#dl-exe").onclick = e => { if (current && !current.status.agent) { e.preventDefault(); snack("Nessun agente caricato", "Carica", () => { $("#upload-box").open = true; }); } };
