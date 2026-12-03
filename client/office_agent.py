@@ -52,7 +52,7 @@ class Agent:
         self.loop_audio = LoopbackCapture() if cfg.get("capture_system_audio", True) else None
         self.overlay = CaptionOverlay(on_pause=self.set_paused, on_mute_mic=self.set_mic_paused,
                                       on_finalize=lambda: self.prompt_end_meeting("manual"),
-                                      alpha=cfg.get("overlay_alpha", 0.5))
+                                      alpha=1.0)
         self.tray = Tray(self)
         self.link: HubLink | None = None
         self.loop_link: HubLink | None = None

@@ -459,7 +459,7 @@ async def download_config(request: Request) -> dict:
     """Pre-filled agent config: the setup dialog on a new PC only asks for the person's name."""
     return {"user_name": "", "user_email": "", "server_ip": request.url.hostname, "hub_port": request.url.port or 80,
             "meeting_id": S.get("default_meeting"), "language": S.get("default_language"),
-            "input_device": None, "overlay_alpha": 0.5, "capture_system_audio": True,
+            "input_device": None, "overlay_alpha": 1.0, "capture_system_audio": True,
             "notes_dir": "C:/a176lab_meetings"}
 
 
