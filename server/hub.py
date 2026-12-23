@@ -23,7 +23,7 @@ from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from collections import deque
 
-from server.deduplicator import CrossTalkFilter, is_room_noise, merge_internal_and_remote, normalize_text
+from server.deduplicator import CrossTalkFilter, drop_cross_talk, is_room_noise, merge_internal_and_remote, normalize_text
 from server.docker_api import exec_container, restart_container
 from server.meeting import MEETING_ID_RE, SPEAKER_RE, AudioRecorder, MeetingRoom, StreamClock, caption_frame
 from server.odoo_client import OdooMeetingClient
@@ -40,7 +40,7 @@ WHISPER_MODEL_FILE = Path(os.getenv("WHISPER_MODEL_FILE", "./data/config/whisper
 WHISPERLIVE_CONTAINER = os.getenv("WHISPERLIVE_CONTAINER", "caption-whisperlive")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 EXE_NAME = "OfficeMeetingAgent.exe"
-HUB_VERSION = "2026.12.23-6"  # bump on every deploy-relevant change; /health reports it
+HUB_VERSION = "2026.12.23-7"  # bump on every deploy-relevant change; /health reports it
 _STATIC = Path(__file__).parent / "static"
 VIEWER_HTML = (_STATIC / "captions.html").read_text(encoding="utf-8")
 DASHBOARD_HTML = (_STATIC / "dashboard.html").read_text(encoding="utf-8")
@@ -551,16 +551,21 @@ async def finalize(meeting_id: str, request: Request) -> dict:
 _RETRANSCRIBE_PY = """
 import json, pathlib, sys
 from faster_whisper import WhisperModel
+from faster_whisper.audio import decode_audio
 audio_dir, model_id, lang = pathlib.Path(sys.argv[1]), sys.argv[2], (None if sys.argv[3] == "auto" else sys.argv[3])
 m = WhisperModel(model_id, device="cuda", compute_type="float16")
 rows = []
 for wav in sorted(audio_dir.glob("*.wav")):
-    sp = wav.stem.replace("_", " ")
+    sp = wav.stem.split("~")[0].replace("_", " ")  # Sara~2.wav = Sara after a reconnect
+    audio = decode_audio(str(wav))
+    t0 = wav.stat().st_mtime - len(audio) / 16000  # file written until mtime, so it started this long before
     segs, _ = m.transcribe(str(wav), language=lang, beam_size=5, vad_filter=True, condition_on_previous_text=False)
     for s in segs:
         t = s.text.strip()
         if t:
-            rows.append({"speaker": sp, "text": t, "start": float(s.start), "end": float(s.end), "ts": wav.stat().st_mtime + float(s.start), "rms": 0.1})
+            seg = audio[int(s.start * 16000):int(s.end * 16000)]
+            rms = float((seg ** 2).mean() ** 0.5) if len(seg) else 0.0
+            rows.append({"speaker": sp, "text": t, "start": float(s.start), "end": float(s.end), "ts": t0 + float(s.start), "rms": rms})
 rows.sort(key=lambda r: r["ts"])
 print(json.dumps(rows, ensure_ascii=False))
 """.strip()
@@ -594,7 +599,7 @@ async def _finalize(meeting_id: str, project_id: int | None = None, attendees: l
     segs = await asyncio.to_thread(retranscribe_audio, meeting_id, lang) or MeetingRoom(meeting_id, DATA_DIR).history()
     if not segs:
         raise HTTPException(404, "no completed captions for this meeting")
-    segs = merge_internal_and_remote(segs)
+    segs = merge_internal_and_remote(drop_cross_talk(segs))  # a voice heard on two mics counts once
     llm_error = None
     try:
         # 10 min: on a GPU shared with live recognition a long meeting took over the old 5 min (measured)

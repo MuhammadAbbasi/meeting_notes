@@ -94,6 +94,18 @@ class CrossTalkFilter:
         return True
 
 
+def drop_cross_talk(rows: list[dict], window_s: float = 8.0, similarity: float = 0.78) -> list[dict]:
+    """Batch version of CrossTalkFilter for the minutes' transcript: of copies of one sentence on several
+    mics, keep the loudest."""
+    # ponytail: O(n^2) over a whole meeting; the time-gap check skips most pairs, fine for hours of rows.
+    f = CrossTalkFilter(window_s=window_s, similarity=similarity, keep_s=float("inf"))
+    timed = [r for r in rows if all(k in r for k in ("ts", "start", "rms"))]  # older/edited rows pass through
+    for r in timed:
+        f.add(r)
+    drop = {id(r) for r in timed if not f.should_emit(r)}
+    return [r for r in rows if id(r) not in drop]
+
+
 def merge_internal_and_remote(rows: list[dict], window_s: float = 3.0, similarity: float = 0.65) -> list[dict]:
     """Merge named internal speakers with Remote-Call segments: drop Remote-Call duplicates that echo an
     internal speaker, and number remaining remote speakers (Remote-1, Remote-2, ...)."""

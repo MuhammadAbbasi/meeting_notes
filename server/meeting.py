@@ -25,6 +25,10 @@ class AudioRecorder:
 
     def __init__(self, path: Path, sample_rate: int = 16000) -> None:
         self.path = Path(path)
+        n = 1
+        while self.path.exists():  # a reconnect must not wipe what was recorded before the drop
+            n += 1
+            self.path = Path(path).with_name(f"{Path(path).stem}~{n}{Path(path).suffix}")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._wav = wave.open(str(self.path), "wb")
         self._wav.setnchannels(1)

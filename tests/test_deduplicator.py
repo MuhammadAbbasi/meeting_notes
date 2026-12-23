@@ -132,3 +132,15 @@ def test_same_words_said_again_well_after_the_first_sentence_ended_are_kept():
     f = CrossTalkFilter(window_s=8.0)
     f.add(first); f.add(later)
     assert f.should_emit(later) is True
+
+
+def test_drop_cross_talk_keeps_the_louder_copy_in_a_batch_transcript():
+    """The minutes' batch transcript has one track per mic; a voice heard on a neighbour's mic is a
+    quieter copy at the same time and must not be credited twice."""
+    from server.deduplicator import drop_cross_talk
+    rows = [
+        {"speaker": "John", "text": "I can fix the fence on Monday if the materials arrive", "start": 10.0, "end": 13.0, "ts": 1010.0, "rms": 0.05},
+        {"speaker": "Sara", "text": "I can fix the fence on Monday if the materials arrive", "start": 10.2, "end": 13.1, "ts": 1010.2, "rms": 0.01},
+        {"speaker": "Sara", "text": "Mancano ancora le firme del tecnico per due rapporti", "start": 20.0, "end": 23.0, "ts": 1020.0, "rms": 0.05},
+    ]
+    assert [(r["speaker"], r["start"]) for r in drop_cross_talk(rows)] == [("John", 10.0), ("Sara", 20.0)]

@@ -115,3 +115,11 @@ def test_clean_transcript_removes_stutters_and_fillers():
     noisy = "Ciao, ciao, e, e, e, e, sì, sì, sì, noi, noi, noi, controlliamo i cavi."
     assert syn.clean_transcript_text(noisy) == "Ciao, sì, noi, controlliamo i cavi."
     assert syn.clean_transcript_text("e, e, e, allora") == ""
+
+
+def test_deadlines_are_resolved_from_the_meeting_date_not_today():
+    """Re-generating old minutes must read "next week" relative to the day of the meeting."""
+    from datetime import datetime
+    ts = datetime(2026, 12, 1, 17, 30).timestamp()
+    user = syn.build_messages([{**SEGS[0], "ts": ts}], "old")[1]["content"]
+    assert "Today's Date: 2026-12-01" in user

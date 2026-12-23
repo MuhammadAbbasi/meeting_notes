@@ -133,3 +133,13 @@ def test_peak_between_finds_loudest_chunk_in_window():
     assert c.peak_between(0.1, 0.6) == pytest.approx(0.2)
     assert c.peak_between(0.6, 1.0) == pytest.approx(0.05)
     assert c.peak_between(5, 6) == 0.0
+
+
+def test_audio_recorder_never_overwrites_an_earlier_recording(tmp_path):
+    """A speaker who reconnects mid-meeting gets a new file; the audio before the drop is kept."""
+    import numpy as np
+    from server.meeting import AudioRecorder
+    first = AudioRecorder(tmp_path / "Sara.wav"); first.write(np.zeros(16000, np.float32).tobytes()); first.close()
+    second = AudioRecorder(tmp_path / "Sara.wav"); second.write(np.zeros(8000, np.float32).tobytes()); second.close()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Sara.wav", "Sara~2.wav"]
+    assert (tmp_path / "Sara.wav").stat().st_size > (tmp_path / "Sara~2.wav").stat().st_size

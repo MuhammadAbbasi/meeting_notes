@@ -102,7 +102,8 @@ def transcript_markdown(segments: list[dict]) -> str:
 
 def build_messages(segments: list[dict], meeting_id: str, language: str = "it") -> list[dict]:
     speakers = sorted({s["speaker"] for s in segments})
-    today = datetime.now().strftime("%Y-%m-%d")
+    ts = [float(s["ts"]) for s in segments if s.get("ts")]
+    today = (datetime.fromtimestamp(min(ts)) if ts else datetime.now()).strftime("%Y-%m-%d")  # meeting day
     lang_label = LANG_NAMES.get(language, language)
     lang_hint = (f"Target Language: {lang_label} ({language}). Write ALL content in {lang_label}.\n"
                  if language and language != "auto" else "")
