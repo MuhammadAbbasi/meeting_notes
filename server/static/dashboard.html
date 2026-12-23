@@ -625,6 +625,7 @@ function route() {
 window.addEventListener("hashchange", route);
 
 // ---------- overview ----------
+const size = b => b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
 function computeIssues() {
   const s = current.status, v = current.values, out = [];
   const mock = v.transcriber === "mock";
@@ -635,6 +636,7 @@ function computeIssues() {
   if (!s.odoo_configured) out.push({ lvl: "info", t: "Odoo non è configurato", d: "I verbali restano sul server. Aggiungi l'indirizzo Odoo e una chiave API per pubblicarli come attività.", acts: [["Configura Odoo", go("settings")]] });
   else if (!s.odoo_reachable) out.push({ lvl: "err", t: "Odoo non risponde", d: `I verbali restano sul server finché non torna disponibile. Nessuna risposta su ${v.odoo_url}.`, acts: [["Apri impostazioni", go("settings")]] });
   if (v.default_language === "auto") out.push({ lvl: "info", t: "I nuovi computer rilevano la lingua automaticamente", d: "Con più persone che parlano insieme, il rilevamento automatico può sbagliare lingua. Scegli la lingua parlata e chiedi a tutti di impostarla nell'agente.", acts: [["Scegli la lingua", go("settings")]] });
+  if (s.disk_free_bytes != null && s.disk_free_bytes <= 20e9) out.push({ lvl: "warn", t: "Il disco del server si sta riempiendo", d: `Restano ${size(s.disk_free_bytes)}; le registrazioni occupano ${size(s.recordings_bytes)}. Con il disco pieno non c'è più posto per le nuove registrazioni: libera spazio sul server.`, acts: [] });
   if (!s.agent) out.push({ lvl: "warn", t: "Nessun agente caricato", d: "I nuovi computer non possono scaricare il programma finché non viene caricato.", acts: [["Carica", go("install")]] });
   return out;
 }
@@ -659,7 +661,7 @@ function renderOverview() {
   hero.querySelector(".big").innerHTML = icon(errs ? "err" : warns ? "warn" : "ok");
   $("#hero-title").textContent = errs ? "I sottotitoli non funzionano al momento" : warns ? "Sottotitoli attivi, alcuni avvisi da controllare" : "Tutto è pronto per la prossima riunione";
   const live = Object.entries(s.live_rooms);
-  $("#hero-sub").textContent = live.length ? `In diretta ora: ${live.map(([id, sp]) => `${id} (${sp.length} ${sp.length === 1 ? "persona" : "persone"} in ascolto)`).join(", ")}.`
+  $("#hero-sub").textContent = live.length ? `In diretta ora: ${live.map(([id, sp]) => `${id} (${sp.length} ${sp.length === 1 ? "persona collegata" : "persone collegate"})`).join(", ")}.`
     : `Nessuna riunione in corso. ${s.meetings} ${s.meetings === 1 ? "riunione" : "riunioni"} in archivio.`;
   const mock = v.transcriber === "mock";
   $("#services").innerHTML = [
@@ -668,7 +670,7 @@ function renderOverview() {
     svc("Odoo", !s.odoo_configured ? "" : s.odoo_reachable ? "ok" : "err", s.odoo_configured ? (s.odoo_reachable ? `Pubblica su ${v.odoo_db}` : "Non risponde") : "Non configurato"),
     svc("Download agente", s.agent ? "ok" : "warn", s.agent ? `Versione del ${fmtDate(s.agent.modified)}` : "Non caricato"),
     svc("Registrazioni", s.disk_free_bytes == null || s.disk_free_bytes > 20e9 ? "ok" : "warn",
-      `${(s.recordings_bytes / 1e9).toFixed(1)} GB salvati` + (s.disk_free_bytes == null ? "" : `, ${Math.round(s.disk_free_bytes / 1e9)} GB liberi`)),
+      `${size(s.recordings_bytes)} salvati` + (s.disk_free_bytes == null ? "" : `, ${size(s.disk_free_bytes)} liberi`)),
   ].join("");
   const box = $("#issues"); box.replaceChildren();
   if (issues.length) { const h = document.createElement("h2"); h.className = "section"; h.textContent = "Richiede attenzione"; box.append(h, ...issues.map(banner)); }
@@ -1053,7 +1055,7 @@ async function refresh() {
   try {
     const h = await api("/health");
     $("#conn-banner").hidden = true; failures = 0;
-    $("#health").textContent = h.rooms ? `${h.rooms} ${h.rooms === 1 ? "riunione attiva" : "riunioni attive"}, ${h.speakers} che parlano, ${h.listeners} in ascolto` : "Nessuna riunione in diretta";
+    $("#health").textContent = h.speakers ? `In diretta: ${h.speakers} ${h.speakers === 1 ? "persona collegata" : "persone collegate"}, ${h.listeners} in ascolto` : "Nessuna riunione in diretta";  // a screen left open on an ended meeting is not a live meeting
     await Promise.all([loadSettings(), loadMeetings()]);
     if (selected) showDetail();
   } catch (e) {
