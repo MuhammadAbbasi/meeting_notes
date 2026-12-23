@@ -517,6 +517,16 @@ def test_install_script_pins_the_uploaded_build(client):
     assert client.get("/icon.png").headers["content-type"] == "image/png"
 
 
+def test_public_agent_fingerprint_for_self_update(client):
+    import hashlib
+    assert client.get("/api/agent").status_code == 404  # nothing uploaded yet
+    blob = b"MZ" + bytes(range(256)) * 300
+    client.put("/api/agent/exe", auth=AUTH, content=blob)
+    r = client.get("/api/agent")  # no login: installed agents call it
+    assert r.status_code == 200 and r.json()["sha256"] == hashlib.sha256(blob).hexdigest().upper()
+    assert r.json()["size"] == len(blob)
+
+
 def test_same_room_echo_dropped_but_simultaneous_speakers_kept(monkeypatch, tmp_path):
     """Two mics in one room: Gabriele's mic hears Muhammad 10x quieter (different words, so text dedup can't
     help). The echo must go; when both actually talk at normal volume, both are kept."""

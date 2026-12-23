@@ -136,7 +136,10 @@ command with a copy button, the download alternative, the fingerprint and the re
 
 Publishing a new version (maintainers): on a Windows PC with Python 3.11/3.12 run `client\build_exe.bat`
 (`client\make_icon.py` redraws the icon), then upload `client\dist\OfficeMeetingAgent.exe` in the dashboard under
-*Install the agent, Other options, Publish a new version*. Computers get it the next time the install command runs.
+*Install the agent, Other options, Publish a new version*. Installed agents (builds from 2026-12-23 on) update
+themselves: about 20 s after start and then every 6 hours, while no meeting is running, they compare their SHA-256 with
+`GET /api/agent`, download the new build, verify it, swap it in and restart (a Windows notification says so). A
+meeting in progress is never interrupted. Agents installed before that date need the install command once more.
 Without a paid code-signing certificate a browser-downloaded exe still triggers SmartScreen; the install command
 avoids it.
 

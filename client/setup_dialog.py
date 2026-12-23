@@ -240,16 +240,33 @@ def ask_meeting(parent: tk.Misc, current: str, meetings: list[dict] | None = Non
     return (v, lang) if v and (allow_same or v != current or lang != current_lang) else None
 
 
-def ask_start_scheduled(parent: tk.Misc, title: str) -> bool:
-    """Prompt when a scheduled Odoo calendar meeting begins."""
-    win = tk.Toplevel(parent)
-    win.title("Riunione in arrivo")
-    win.configure(bg=BG, padx=24, pady=20)
-    win.resizable(False, False)
+def _bring_to_front(win: tk.Toplevel, width: int = 460) -> None:
+    """Centre on screen, on top and focused: an unexpected question must not open off to a corner."""
+    win.update_idletasks()
+    w, h = max(width, win.winfo_reqwidth()), win.winfo_reqheight()
+    win.geometry(f"{w}x{h}+{(win.winfo_screenwidth() - w) // 2}+{(win.winfo_screenheight() - h) // 3}")
+    win.deiconify()
+    win.lift()
     win.attributes("-topmost", True)
+    win.focus_force()
+
+
+def ask_start_scheduled(parent: tk.Misc, title: str, when: str = "", people: int = 0) -> bool:
+    """Ask before captioning a meeting that is starting on the Odoo calendar; nothing starts without a click."""
+    win = tk.Toplevel(parent)
+    win.withdraw()
+    win.title("Meeting Captions – Riunione in arrivo")
+    win.configure(bg=BG, padx=28, pady=24)
+    win.resizable(False, False)
     set_window_icon(win)
-    _label(win, f"Avviare i sottotitoli per “{title}”?", 13, bold=True)
-    _label(win, "Questa riunione dal calendario Odoo sta iniziando ora. Vuoi avviare i sottotitoli?", 10, MUTED, pady=(6, 4))
+    _label(win, "Una riunione sta per iniziare", 10, BLUE, bold=True)
+    _label(win, title, 16, bold=True, pady=(4, 2))
+    details = " · ".join(x for x in (when, f"{people} partecipanti" if people else "") if x)
+    if details:
+        _label(win, details, 11, MUTED)
+    _label(win, "Vuoi avviare i sottotitoli per questa riunione? Il microfono viene ascoltato solo dopo che "
+                "premi «Avvia sottotitoli». Se scegli «Non ora» puoi avviarli più tardi dall'icona vicino "
+                "all'orologio.", 11, INK, wrap=400, pady=(14, 0))
     out = {"start": False}
 
     def go(val: bool):
@@ -257,11 +274,12 @@ def ask_start_scheduled(parent: tk.Misc, title: str) -> bool:
         win.destroy()
 
     btns = tk.Frame(win, bg=BG)
-    btns.pack(fill="x", pady=(14, 0))
+    btns.pack(fill="x", pady=(20, 0))
     _button(btns, "Avvia sottotitoli", lambda: go(True), True).pack(side="right")
     _button(btns, "Non ora", lambda: go(False), False).pack(side="right", padx=(0, 8))
-    win.bind("<Return>", lambda e: go(True))
-    win.bind("<Escape>", lambda e: go(False))
+    win.protocol("WM_DELETE_WINDOW", lambda: go(False))
+    win.bind("<Escape>", lambda e: go(False))  # no Enter shortcut: typing in another app must not start it
+    _bring_to_front(win)
     win.grab_set()
     parent.wait_window(win)
     return out["start"]

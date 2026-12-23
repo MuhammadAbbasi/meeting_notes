@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -18,6 +20,7 @@ from hub_link import HubLink, fetch_calendar, finalize, friendly_state, speaker_
 from overlay_ui import CaptionOverlay
 from setup_dialog import ask_config, ask_end_meeting, ask_meeting, ask_start_scheduled
 from tray import Tray
+from updater import cleanup_old, update_if_newer
 
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))  # bundled resources when frozen
 CONFIG = Path(sys.executable).parent / "config.json" if getattr(sys, "frozen", False) \
@@ -66,6 +69,9 @@ class Agent:
         self._seen_events: set[int] = set()
         self.overlay.root.after(30000, self._watch_end)
         self.overlay.root.after(10000, self._watch_calendar)
+        if getattr(sys, "frozen", False):  # only the installed exe updates itself, not a source checkout
+            cleanup_old(Path(sys.executable))
+            self.overlay.root.after(20000, self._check_update)
 
     @property
     def running(self) -> bool:
@@ -267,8 +273,13 @@ class Agent:
                     if t0 - 120 <= now <= t1 and (not atts or me in atts):
                         self._seen_events.add(eid)
 
-                        def ask():
-                            if not self.running and ask_start_scheduled(self.overlay.root, m.get("title") or m["meeting_id"]):
+                        title = m.get("title") or m["meeting_id"]
+                        when = (f"{datetime.fromtimestamp(t0).strftime('%H:%M')}–"
+                                f"{datetime.fromtimestamp(t1).strftime('%H:%M')}")
+                        self.tray.notify(f"Sta iniziando «{title}» ({when}). Scegli se avviare i sottotitoli.")
+
+                        def ask(title=title, when=when, people=len(atts)):
+                            if not self.running and ask_start_scheduled(self.overlay.root, title, when, people):
                                 self.cfg["meeting_id"] = m["meeting_id"]
                                 save_config(self.cfg)
                                 self.start()
@@ -276,6 +287,30 @@ class Agent:
                         break
             threading.Thread(target=check, daemon=True).start()
         self.overlay.root.after(60000, self._watch_calendar)
+
+    UPDATE_EVERY_MS = 6 * 3600 * 1000
+
+    def _check_update(self) -> None:
+        """Between meetings, swap in the hub's newer build and restart; never interrupts a running meeting."""
+        if not self.running:
+            def work():
+                exe = Path(sys.executable)
+                if update_if_newer(self._base_http(), exe):
+                    self.tray.notify("Meeting Captions è stato aggiornato e si sta riavviando.")
+                    self.overlay.call(lambda: self._restart(exe))
+            threading.Thread(target=work, daemon=True).start()
+        self.overlay.root.after(self.UPDATE_EVERY_MS, self._check_update)
+
+    def _restart(self, exe: Path) -> None:
+        if self.running:  # a meeting started while downloading: the new build takes over next launch
+            return
+        global _lock_sock
+        if _lock_sock is not None:  # free the single-instance port so the new build can take it
+            _lock_sock.close()
+            _lock_sock = None
+        # a fresh PyInstaller environment, or the new exe would reuse this process's unpacked files
+        subprocess.Popen([str(exe)], env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}, close_fds=True)
+        self.quit()
 
     def toggle_overlay(self) -> None:
         self.overlay.call(self.overlay.hide if self.overlay.visible else self.overlay.show)
@@ -296,6 +331,9 @@ class Agent:
         finally:
             self.stop()
             self.tray.stop()
+
+
+_lock_sock: socket.socket | None = None  # held for the process lifetime; released only to restart
 
 
 def _acquire_single_instance() -> socket.socket | None:

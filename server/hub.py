@@ -40,7 +40,7 @@ WHISPER_MODEL_FILE = Path(os.getenv("WHISPER_MODEL_FILE", "./data/config/whisper
 WHISPERLIVE_CONTAINER = os.getenv("WHISPERLIVE_CONTAINER", "caption-whisperlive")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 EXE_NAME = "OfficeMeetingAgent.exe"
-HUB_VERSION = "2026.12.23-1"  # bump on every deploy-relevant change; /health reports it
+HUB_VERSION = "2026.12.23-2"  # bump on every deploy-relevant change; /health reports it
 _STATIC = Path(__file__).parent / "static"
 VIEWER_HTML = (_STATIC / "captions.html").read_text(encoding="utf-8")
 DASHBOARD_HTML = (_STATIC / "dashboard.html").read_text(encoding="utf-8")
@@ -377,6 +377,15 @@ async def upload_exe(request: Request) -> dict:
         raise HTTPException(400, "empty upload")
     tmp.replace(DIST_DIR / EXE_NAME)
     return {"agent": _agent_info()}
+
+
+@app.get("/api/agent")
+async def agent_latest() -> dict:
+    """Public: fingerprint of the agent build on the hub, so installed agents can update themselves."""
+    info = _agent_info()
+    if info is None:
+        raise HTTPException(404, "no agent uploaded yet")
+    return info
 
 
 @app.get("/download/" + EXE_NAME)

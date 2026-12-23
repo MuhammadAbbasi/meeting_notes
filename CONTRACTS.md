@@ -104,6 +104,8 @@ sends nothing.
   - `GET /api/odoo/projects` → `{"projects":[{"id":int,"name":str}]}`.
   - `POST /api/whisperlive/restart` → `{"message":str}`.
   - `PUT /api/agent/exe` raw body = the exe → `{"agent":{...}}` (stored in `DIST_DIR`).
+- `GET /api/agent` (no login) → `{name,size,modified,sha256}` of the uploaded build, 404 before the first upload;
+  installed agents poll it to update themselves (client/updater.py: download, verify SHA-256, swap, restart).
 - `GET /download/OfficeMeetingAgent.exe` → the uploaded agent (404 before the first upload).
 - `GET /install.ps1` → `text/plain` PowerShell installer bound to this hub's address and the SHA-256 of
   the uploaded build (`irm http://HUB:8085/install.ps1 | iex`); `GET /uninstall.ps1` removes it again;

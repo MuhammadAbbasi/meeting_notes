@@ -53,5 +53,12 @@ class Tray:
         self.icon.icon = _icon(COLORS.get(key, COLORS["stopped"]))
         self.icon.title = f"Meeting Captions: {state}"
 
+    def notify(self, text: str) -> None:
+        """Windows notification next to the clock; best effort (the tray may still be starting)."""
+        try:
+            self.icon.notify(text, "Meeting Captions")
+        except Exception:
+            pass
+
     def stop(self) -> None:
         self.icon.stop()
