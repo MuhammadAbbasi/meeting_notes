@@ -135,3 +135,42 @@ def test_whisperlive_full_is_retried_then_reported():
     assert asyncio.run(scenario(2)) == (True, 3)            # full twice, then a slot frees up
     err, conns = asyncio.run(scenario(99))
     assert "full" in err and conns == 3                       # gives up after the retries
+
+
+def test_whisperlive_last_sentence_after_end_of_audio_is_kept():
+    """Under load WhisperLive needs seconds to transcribe the leftover audio after END_OF_AUDIO; the hub
+    must wait for it (seen on the server: a speaker's closing sentence lost with 6 streams on the GPU)."""
+    import json as _json
+    import time as _time
+    from websockets.asyncio.server import serve
+    from server.transcriber import WhisperLiveTranscriber
+
+    async def scenario():
+        got = []
+
+        async def handler(ws):
+            await ws.recv()
+            await ws.send(_json.dumps({"uid": "u", "message": "SERVER_READY"}))
+            async for frame in ws:
+                if frame == b"END_OF_AUDIO":
+                    await asyncio.sleep(3.0)
+                    await ws.send(_json.dumps({"uid": "u", "segments": [seg(88.0, 91.5, "Grazie a tutti", True)]}))
+                    await ws.close()
+                    return
+
+        async def on_segments(segs):
+            got.extend(s.text for s in segs)
+
+        async with serve(handler, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            t = WhisperLiveTranscriber(f"ws://127.0.0.1:{port}", "u", "it", "m")
+            await t.start(on_segments)
+            t0 = _time.monotonic()
+            await t.end()
+            took = _time.monotonic() - t0
+            await t.close()
+            return got, took
+
+    got, took = asyncio.run(scenario())
+    assert got == ["Grazie a tutti"]
+    assert took < 5.0   # returns as soon as WhisperLive closes, not after the full wait

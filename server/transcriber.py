@@ -14,6 +14,10 @@ import websockets
 log = logging.getLogger(__name__)
 
 END_OF_AUDIO = b"END_OF_AUDIO"
+# WhisperLive transcribes the leftover audio after END_OF_AUDIO and then closes the socket; with many streams
+# on the GPU that took > 2 s on the server and the speaker's closing sentence was lost. end() returns as
+# soon as WhisperLive closes, so this is only the cap.
+END_WAIT_S = 15.0
 MOCK_BLOCK = 32000  # samples per completed segment (2.0 s at 16 kHz)
 MOCK_PARTIAL = 16000  # samples before the partial inside a block (1.0 s)
 
@@ -185,7 +189,7 @@ class WhisperLiveTranscriber:
         try:
             await self._ws.send(END_OF_AUDIO)
             if self._reader:
-                await asyncio.wait_for(asyncio.shield(self._reader), timeout=2.0)
+                await asyncio.wait_for(asyncio.shield(self._reader), timeout=END_WAIT_S)
         except (asyncio.TimeoutError, websockets.ConnectionClosed):
             pass
 
