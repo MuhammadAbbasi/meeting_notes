@@ -16,7 +16,7 @@ FIELDS: dict[str, tuple[str, Any, Any]] = {
     "whisperlive_url": ("WHISPERLIVE_URL", "ws://whisperlive:9090", str),
     "whisper_model": ("WHISPER_MODEL", "deepdml/faster-whisper-large-v3-turbo-ct2", str),
     "ollama_url": ("OLLAMA_URL", "http://host.docker.internal:11434", str),
-    "ollama_model": ("OLLAMA_MODEL", "qwen3.5:9b", str),
+    "ollama_model": ("OLLAMA_MODEL", "gemma4:12b", str),  # hears audio too: corrects Whisper before writing
     "odoo_url": ("ODOO_URL", "", str),
     "odoo_db": ("ODOO_DB", "", str),
     "odoo_user": ("ODOO_USER", "", str),

@@ -1,11 +1,15 @@
 """Turns a meeting's completed captions into consolidated Markdown minutes via local Ollama."""
 from __future__ import annotations
 
+import base64
+import io
 import json
 import re
 import urllib.error
 import urllib.request
+import wave
 from datetime import datetime
+from pathlib import Path
 
 SECTIONS = ["## Executive Summary", "## Consolidated Discussion by Topic", "## Key Decisions", "## Action Items"]
 LANG_NAMES = {"it": "Italian", "en": "English", "de": "German", "fr": "French", "es": "Spanish"}
@@ -219,3 +223,79 @@ def synthesize(segments: list[dict], meeting_id: str, url: str, model: str, time
         merged["action_items"].extend(parsed.get("action_items") or [])
     merged["executive_summary"] = " ".join(merged["executive_summary"]) or "No summary."
     return render_minutes_json(merged)
+
+
+# --- second listen: an audio model corrects Whisper's draft ------------------------------------------------
+# Tested on the server (Dec 2026, gemma4:12b): alone it invented sentences on silence and noise (577 of 1360
+# words); given Whisper's draft and only the stretches where Whisper heard speech it fixed misheard words
+# ("colla" -> "call") without inventing. Gemma 4 takes at most 30 s of audio per request.
+REFINE_MAX_S, REFINE_PAD_S = 28.0, 0.4
+REFINE_PROMPT = ("Below is a rough automatic transcript of this audio clip. Listen to the audio and return the "
+                 "corrected transcript in the language that is spoken. Fix misheard words using the audio. Never add "
+                 "sentences that are not clearly spoken in the clip; if the clip is unclear, return the draft "
+                 "unchanged. Output only the transcript.\n\nDraft: ")
+
+
+def model_hears_audio(url: str, model: str, timeout: float = 10) -> bool:
+    req = urllib.request.Request(f"{url.rstrip('/')}/api/show", data=json.dumps({"model": model}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return "audio" in (json.load(r).get("capabilities") or [])
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def _ask_audio(url: str, model: str, b64: str, draft: str, timeout: float = 120) -> str:
+    payload = {"model": model, "stream": False, "think": False,
+               "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 400},  # default ctx made it 20x slower
+               "messages": [{"role": "user", "images": [b64], "content": REFINE_PROMPT + draft}]}
+    req = urllib.request.Request(f"{url.rstrip('/')}/api/chat", data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)["message"]["content"].strip()
+    except (urllib.error.URLError, OSError, KeyError, ValueError, TypeError) as e:
+        raise SynthesisUnavailable(f"audio model failed: {e}") from e
+
+
+def _clip_b64(path, start: float, end: float) -> str:
+    with wave.open(str(path)) as w:
+        rate = w.getframerate()
+        w.setpos(min(w.getnframes(), int(start * rate)))
+        frames = w.readframes(max(0, int((end - start) * rate)))
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as o:
+            o.setnchannels(w.getnchannels()); o.setsampwidth(w.getsampwidth()); o.setframerate(rate)
+            o.writeframes(frames)
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def refine_with_audio(rows: list[dict], audio_dir, url: str = "", model: str = "", ask=None) -> list[dict]:
+    """Group each file's rows into <=28 s stretches, let the audio model correct them; on any doubt keep Whisper's."""
+    ask = ask or (lambda b64, draft: _ask_audio(url, model, b64, draft))
+    out = [r for r in rows if not r.get("file")]
+    by_file: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("file"):
+            by_file.setdefault(r["file"], []).append(r)
+    for name, file_rows in by_file.items():
+        file_rows.sort(key=lambda r: r["start"])
+        wins: list[list[dict]] = []
+        for r in file_rows:
+            if wins and r["end"] - wins[-1][0]["start"] <= REFINE_MAX_S:
+                wins[-1].append(r)
+            else:
+                wins.append([r])
+        for win in wins:
+            draft = " ".join(r["text"] for r in win)
+            try:
+                text = ask(_clip_b64(Path(audio_dir) / name, max(0.0, win[0]["start"] - REFINE_PAD_S),
+                                     win[-1]["end"] + REFINE_PAD_S), draft)
+            except (SynthesisUnavailable, OSError, wave.Error, EOFError):
+                text = ""
+            if not text or len(text.split()) > 1.5 * len(draft.split()) + 6:  # invented, not corrected
+                text = draft
+            out.append({**win[0], "end": win[-1]["end"], "text": text, "rms": max(r.get("rms", 0) for r in win)})
+    out.sort(key=lambda r: float(r.get("ts", 0)))
+    return out

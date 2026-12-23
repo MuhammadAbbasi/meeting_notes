@@ -61,10 +61,21 @@ sends nothing.
   `Cache-Control: no-cache`, so a redeploy reaches every open screen on its next load.
 - `GET /api/meetings/{meeting_id}/segments` → JSON list of persisted completed segments,
   each `{"speaker","text","start","end","ts","rms"}` in file order.
+- `PUT /api/meetings/{meeting_id}/audio/{speaker}/{start_ms}` (no login, like the speaker socket) raw body =
+  one WAV (16 kHz mono 16-bit, ≤ 32 MB) holding about one minute of that person's audio, `start_ms` = its
+  start (agent clock, epoch ms) → `{"ok":true}`; 400 for a bad id, name or body. Stored for good as
+  `data/meetings/audio/{meeting_id}/chunks/{safe speaker}/{start_ms}.wav`; the same minute sent twice
+  overwrites itself. The agent writes each minute to `backup/<meeting>/<name>/` next to its exe first and
+  deletes it only after this call succeeds, so minutes recorded while the hub was unreachable arrive later.
 - `POST /api/meetings/{meeting_id}/finalize` → optional JSON body
   `{"project_id"?:int|null,"attendees"?:[str,...],"language"?:str,"publish"?:bool}`.
   When `publish` is `false`, writes `{meeting_id}.minutes.md` as a draft without pushing to Odoo.
-  Waits for in-flight hold-window captions to settle before reading segments. Returns 404 if no segments, else
+  Waits for in-flight hold-window captions to settle before reading segments. Audio used: per person the
+  agent's minute files when there are any, else the hub's live recording (`<name>.wav`, `<name>~2.wav` after
+  a reconnect). Whisper transcribes it; the quieter copy of a voice heard on two mics is dropped; if the
+  minutes model hears audio (`/api/show` capability `audio`, e.g. `gemma4:12b`) it re-listens to each
+  ≤ 28 s stretch with Whisper's draft and corrects it (an answer much longer than the draft is ignored).
+  Deadlines are resolved from the meeting's own date. Returns 404 if no segments, else
   `{"meeting_id":str,"markdown":str,"segments":[...],"llm":bool,"saved_to":str,"odoo":{"status":"published"|"saved_locally"|"draft",...}}`.
   `llm:false` means Ollama was unreachable and `markdown` is the plain transcript. Minutes are
   always written to `data/meetings/{meeting_id}.minutes.md`, and the outcome to

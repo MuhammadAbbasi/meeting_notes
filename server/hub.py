@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import secrets
 import time
 import urllib.request
@@ -27,7 +28,8 @@ from server.deduplicator import CrossTalkFilter, drop_cross_talk, is_room_noise,
 from server.docker_api import exec_container, restart_container
 from server.meeting import MEETING_ID_RE, SPEAKER_RE, AudioRecorder, MeetingRoom, StreamClock, caption_frame
 from server.odoo_client import OdooMeetingClient
-from server.ollama_synthesizer import SynthesisUnavailable, synthesize, transcript_markdown
+from server.ollama_synthesizer import (SynthesisUnavailable, model_hears_audio, refine_with_audio, synthesize,
+                                      transcript_markdown)
 from server.settings import FIELDS, Settings
 from server.transcriber import TranscriberUnavailable, make_transcriber
 
@@ -40,7 +42,7 @@ WHISPER_MODEL_FILE = Path(os.getenv("WHISPER_MODEL_FILE", "./data/config/whisper
 WHISPERLIVE_CONTAINER = os.getenv("WHISPERLIVE_CONTAINER", "caption-whisperlive")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 EXE_NAME = "OfficeMeetingAgent.exe"
-HUB_VERSION = "2026.12.23-7"  # bump on every deploy-relevant change; /health reports it
+HUB_VERSION = "2026.12.23-8"  # bump on every deploy-relevant change; /health reports it
 _STATIC = Path(__file__).parent / "static"
 VIEWER_HTML = (_STATIC / "captions.html").read_text(encoding="utf-8")
 DASHBOARD_HTML = (_STATIC / "dashboard.html").read_text(encoding="utf-8")
@@ -234,6 +236,9 @@ async def settings() -> dict:
             "odoo_reachable": odoo_ok,
             "data_dir": str(DATA_DIR.resolve()),
             "meetings": sum(1 for p in DATA_DIR.glob("*.jsonl") if MEETING_ID_RE.fullmatch(p.stem)),
+            # ponytail: walks every recording per status call; cache it if the archive reaches 100k files
+            "recordings_bytes": sum(p.stat().st_size for p in (DATA_DIR / "audio").rglob("*.wav")),
+            "disk_free_bytes": shutil.disk_usage(DATA_DIR).free if DATA_DIR.exists() else None,
             "live_rooms": {mid: sorted(r.speakers) for mid, r in rooms.items() if r.speakers},
             "connected_clients": connected_clients,
             "agent": _agent_info(),
@@ -526,6 +531,28 @@ async def minutes(meeting_id: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _safe_speaker(speaker: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", speaker).strip("_") or "speaker"
+
+
+@app.put("/api/meetings/{meeting_id}/audio/{speaker}/{start_ms}")
+async def upload_audio_minute(meeting_id: str, speaker: str, start_ms: int, request: Request) -> dict:
+    """The agent's backup copy of one minute of one person's audio (WAV body, name = start time in ms).
+    Kept for good, so long meetings survive a dropped connection and recordings can be reprocessed later."""
+    _valid_id(meeting_id)
+    if not SPEAKER_RE.fullmatch(speaker) or start_ms < 0:
+        raise HTTPException(400, "invalid speaker or start")
+    body = await request.body()
+    if len(body) > 32 * 1024 * 1024 or body[:4] != b"RIFF" or body[8:12] != b"WAVE":
+        raise HTTPException(400, "expected a WAV file of at most 32 MB")
+    folder = DATA_DIR / "audio" / meeting_id / "chunks" / _safe_speaker(speaker)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f"{start_ms}.part"
+    tmp.write_bytes(body)
+    tmp.replace(folder / f"{start_ms}.wav")
+    return {"ok": True}
+
+
 @app.post("/api/meetings/{meeting_id}/finalize")
 async def finalize(meeting_id: str, request: Request) -> dict:
     """Write the minutes once per press; presses that arrive while a run is going join that run's result."""
@@ -555,17 +582,23 @@ from faster_whisper.audio import decode_audio
 audio_dir, model_id, lang = pathlib.Path(sys.argv[1]), sys.argv[2], (None if sys.argv[3] == "auto" else sys.argv[3])
 m = WhisperModel(model_id, device="cuda", compute_type="float16")
 rows = []
-for wav in sorted(audio_dir.glob("*.wav")):
-    sp = wav.stem.split("~")[0].replace("_", " ")  # Sara~2.wav = Sara after a reconnect
+# The agent's per-minute backup (chunks/<name>/<start ms>.wav) is complete even across network drops, so it
+# replaces the hub's live recording (<name>.wav, <name>~2.wav after a reconnect) for that person.
+backed = {d.name for d in (audio_dir / "chunks").glob("*") if d.is_dir()}
+files = [(w, w.stem.split("~")[0], None) for w in sorted(audio_dir.glob("*.wav")) if w.stem.split("~")[0] not in backed]
+files += [(w, w.parent.name, int(w.stem) / 1000) for w in sorted(audio_dir.glob("chunks/*/*.wav"))]
+for wav, safe, t0 in files:
+    sp = safe.replace("_", " ")
     audio = decode_audio(str(wav))
-    t0 = wav.stat().st_mtime - len(audio) / 16000  # file written until mtime, so it started this long before
-    segs, _ = m.transcribe(str(wav), language=lang, beam_size=5, vad_filter=True, condition_on_previous_text=False)
+    if t0 is None:
+        t0 = wav.stat().st_mtime - len(audio) / 16000  # written until mtime, so it started this long before
+    segs, _ = m.transcribe(audio, language=lang, beam_size=5, vad_filter=True, condition_on_previous_text=False)
     for s in segs:
         t = s.text.strip()
         if t:
             seg = audio[int(s.start * 16000):int(s.end * 16000)]
             rms = float((seg ** 2).mean() ** 0.5) if len(seg) else 0.0
-            rows.append({"speaker": sp, "text": t, "start": float(s.start), "end": float(s.end), "ts": t0 + float(s.start), "rms": rms})
+            rows.append({"speaker": sp, "text": t, "start": float(s.start), "end": float(s.end), "ts": t0 + float(s.start), "rms": rms, "file": wav.relative_to(audio_dir).as_posix()})
 rows.sort(key=lambda r: r["ts"])
 print(json.dumps(rows, ensure_ascii=False))
 """.strip()
@@ -596,14 +629,18 @@ async def _finalize(meeting_id: str, project_id: int | None = None, attendees: l
     if _pending:  # flush in-flight hold-window captions so the final sentence isn't dropped
         await asyncio.gather(*list(_pending), return_exceptions=True)
     lang = language or S.get("default_language") or "it"
-    segs = await asyncio.to_thread(retranscribe_audio, meeting_id, lang) or MeetingRoom(meeting_id, DATA_DIR).history()
+    url, model = S.get("ollama_url"), S.get("ollama_model")
+    segs = await asyncio.to_thread(retranscribe_audio, meeting_id, lang)
+    if segs and await asyncio.to_thread(model_hears_audio, url, model):  # second listen, e.g. gemma4:12b
+        segs = await asyncio.to_thread(refine_with_audio, drop_cross_talk(segs), DATA_DIR / "audio" / meeting_id, url, model)
+    segs = segs or MeetingRoom(meeting_id, DATA_DIR).history()
     if not segs:
         raise HTTPException(404, "no completed captions for this meeting")
     segs = merge_internal_and_remote(drop_cross_talk(segs))  # a voice heard on two mics counts once
     llm_error = None
     try:
         # 10 min: on a GPU shared with live recognition a long meeting took over the old 5 min (measured)
-        markdown = await asyncio.to_thread(synthesize, segs, meeting_id, S.get("ollama_url"), S.get("ollama_model"), 600,
+        markdown = await asyncio.to_thread(synthesize, segs, meeting_id, url, model, 600,
                                            lang)
         llm = True
     except SynthesisUnavailable as e:
@@ -799,7 +836,7 @@ async def speak(ws: WebSocket, meeting_id: str, speaker: str, lang: str = "auto"
         except TranscriberUnavailable as e:
             await ws.send_json({"type": "error", "message": str(e)})
             return
-        safe_sp = re.sub(r"[^A-Za-z0-9_.-]+", "_", speaker).strip("_") or "speaker"
+        safe_sp = _safe_speaker(speaker)
         recorder = AudioRecorder(DATA_DIR / "audio" / meeting_id / f"{safe_sp}.wav")
         committer = asyncio.create_task(commit_stalled())
         await ws.send_json({"type": "ready", "meeting_id": meeting_id, "speaker": speaker,

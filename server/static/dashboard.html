@@ -667,6 +667,8 @@ function renderOverview() {
     svc("Scrittura verbali", s.llm_reachable && s.llm_model_pulled ? "ok" : "warn", s.llm_reachable ? (s.llm_model_pulled ? `Pronto, ${v.ollama_model}` : "Modello non installato") : "Non raggiungibile"),
     svc("Odoo", !s.odoo_configured ? "" : s.odoo_reachable ? "ok" : "err", s.odoo_configured ? (s.odoo_reachable ? `Pubblica su ${v.odoo_db}` : "Non risponde") : "Non configurato"),
     svc("Download agente", s.agent ? "ok" : "warn", s.agent ? `Versione del ${fmtDate(s.agent.modified)}` : "Non caricato"),
+    svc("Registrazioni", s.disk_free_bytes == null || s.disk_free_bytes > 20e9 ? "ok" : "warn",
+      `${(s.recordings_bytes / 1e9).toFixed(1)} GB salvati` + (s.disk_free_bytes == null ? "" : `, ${Math.round(s.disk_free_bytes / 1e9)} GB liberi`)),
   ].join("");
   const box = $("#issues"); box.replaceChildren();
   if (issues.length) { const h = document.createElement("h2"); h.className = "section"; h.textContent = "Richiede attenzione"; box.append(h, ...issues.map(banner)); }
@@ -795,7 +797,7 @@ async function showDetail() {
   btn.querySelector("span").textContent = running ? "Generazione…" : m ? "Rigenera verbale" : "Genera verbale";
   const st = $("#d-status"); st.replaceChildren();
   stopDraftTimer();
-  if (running) st.append(banner({ lvl: "info", t: "Generazione del verbale in corso", d: "Richiede 1–3 minuti. Il risultato apparirà qui al termine." }));
+  if (running) st.append(banner({ lvl: "info", t: "Generazione del verbale in corso", d: "Richiede alcuni minuti: il server riascolta la registrazione. Il risultato apparirà qui al termine." }));
   else if (m && m.status === "file_only") st.append(banner({ lvl: "warn", t: "Verbale da versione precedente", d: "Salvato prima dell'aggiornamento del formato." }));
   else if (m && !m.llm) st.append(banner({ lvl: "err", t: "Solo trascrizione salvata", d: `${friendlyLlmError(m.llm_error)} Rigenera il verbale quando il servizio è attivo.`, acts: [["Apri impostazioni", go("settings")]] }));
   else if (m && m.odoo && m.odoo.status === "published") st.append(banner({ lvl: "ok", t: `Pubblicato su Odoo (task ${m.odoo.parent_task_id})`,

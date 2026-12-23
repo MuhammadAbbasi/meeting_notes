@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from audio_capture import LoopbackCapture, MicCapture
+from backup import MinuteBackup, Uploader
 from hub_link import HubLink, fetch_calendar, finalize, friendly_state, speaker_url
 from overlay_ui import CaptionOverlay
 from setup_dialog import ask_config, ask_end_meeting, ask_meeting, ask_start_scheduled
@@ -25,6 +26,7 @@ from updater import cleanup_old, update_if_newer
 HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))  # bundled resources when frozen
 CONFIG = Path(sys.executable).parent / "config.json" if getattr(sys, "frozen", False) \
     else Path(__file__).with_name("config.json")
+BACKUP = CONFIG.parent / "backup"  # <meeting>/<name>/<start ms>.wav until the hub has stored it
 MEETING_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")  # CONTRACTS §1.1
 
 
@@ -67,6 +69,8 @@ class Agent:
         self._solo_since: float | None = None
         self._end_prompted = False
         self._seen_events: set[int] = set()
+        self.uploader = Uploader(BACKUP, self._base_http)  # also sends minutes left over from a crash
+        threading.Thread(target=self.uploader.run_forever, daemon=True).start()
         self.overlay.root.after(30000, self._watch_end)
         self.overlay.root.after(10000, self._watch_calendar)
         if getattr(sys, "frozen", False):  # only the installed exe updates itself, not a source checkout
@@ -143,10 +147,13 @@ class Agent:
         self.overlay.set_running(True)
         self.overlay.call(self.overlay.show)
         self.audio.start()
-        self.link = HubLink(self._url(self.cfg["user_name"]), self.audio, self._on_hub_message, self._on_state)
+        mid = self.cfg["meeting_id"]
+        self.link = HubLink(self._url(self.cfg["user_name"]), self.audio, self._on_hub_message, self._on_state,
+                            backup=MinuteBackup(BACKUP / mid / self.cfg["user_name"]))
         threading.Thread(target=self.link.run, daemon=True).start()
         if self.loop_audio is not None and self.loop_audio.start():
-            self.loop_link = HubLink(self._url("Remote-Call"), self.loop_audio, lambda m: None)
+            self.loop_link = HubLink(self._url("Remote-Call"), self.loop_audio, lambda m: None,
+                                     backup=MinuteBackup(BACKUP / mid / "Remote-Call"))
             threading.Thread(target=self.loop_link.run, daemon=True).start()
 
     def stop(self) -> None:
@@ -193,6 +200,8 @@ class Agent:
         self.stop()
 
         def work():
+            self.overlay.set_status("Invio della registrazione al server…")
+            self.uploader.drain(timeout=60)  # the minutes are written from the full recording
             self.overlay.set_status("Generazione bozza verbale in corso…")
             r = finalize(self.cfg["server_ip"], self.cfg.get("hub_port", 8085), mid,
                          project_id=meta.get("project_id"), attendees=meta.get("attendees"),

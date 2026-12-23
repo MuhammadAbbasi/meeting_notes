@@ -120,13 +120,16 @@ def publish_draft(server_ip: str, port: int, meeting_id: str, markdown: str,
 
 class HubLink:
     def __init__(self, url: str, audio, on_message: Callable[[dict], None],
-                 on_state: Callable[[str], None] | None = None) -> None:
-        self.url, self.audio, self.on_message = url, audio, on_message
+                 on_state: Callable[[str], None] | None = None, backup=None) -> None:
+        self.url, self.audio, self.on_message, self.backup = url, audio, on_message, backup
         self.on_state = on_state or (lambda s: None)
         self._stop = threading.Event()
         self._ws = None
+        self._reader: threading.Thread | None = None
 
     def run(self) -> None:
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
         delays = backoff_delays()
         while not self._stop.is_set():
             ws = None
@@ -135,7 +138,6 @@ class HubLink:
                     self._ws = ws
                     self.on_state("connected")
                     delays = backoff_delays()
-                    threading.Thread(target=self._pump, args=(ws,), daemon=True).start()
                     for raw in ws:
                         self.on_message(json.loads(raw))
             except Exception as e:  # refused, dropped, reset: all mean "retry"
@@ -144,26 +146,41 @@ class HubLink:
             if ws is not None and ws.close_code == REPLACED:
                 # another PC joined this meeting with the same name: retrying would kick it out in turn
                 self.on_state("stopped: your name is in use on another PC (change it in config.json)")
+                self._stop.set()
                 return
             if ws is not None and ws.close_code == LOOPBACK_ACTIVE:
                 self.on_state("stopped: another PC is already captioning call audio")
+                self._stop.set()
                 return
             if self._stop.is_set():
                 break
             time.sleep(next(delays))
+        self._stop.set()  # gave up (name in use, call audio taken) or stopped: the reader ends too
         self.on_state("stopped")
 
-    def _pump(self, ws) -> None:
-        while not self._stop.is_set() and self._ws is ws:
+    def _read_loop(self) -> None:
+        """Reads the audio the whole time, also while (re)connecting: the backup gets every block, the hub
+        whatever arrives while connected."""
+        while not self._stop.is_set():
             data = self.audio.read(timeout=0.5)
-            if data:
+            if not data:
+                time.sleep(0.05)  # a source that returns at once (stopped device) must not spin the CPU
+                continue
+            if self.backup is not None:
+                self.backup.add(data)
+            ws = self._ws
+            if ws is not None:
                 try:
                     ws.send(data)
                 except Exception:
-                    return
+                    pass  # dropped: run() reconnects; the backup already has this block
+        if self.backup is not None:
+            self.backup.flush()
 
     def stop(self) -> None:
         self._stop.set()
+        if self._reader is not None:
+            self._reader.join(timeout=3)  # the last part-minute is on disk before anyone uploads
         ws = self._ws
         if ws is not None:
             try:

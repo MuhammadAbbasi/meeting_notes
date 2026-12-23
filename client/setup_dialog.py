@@ -267,6 +267,8 @@ def ask_start_scheduled(parent: tk.Misc, title: str, when: str = "", people: int
     _label(win, "Vuoi avviare i sottotitoli per questa riunione? Il microfono viene ascoltato solo dopo che "
                 "premi «Avvia sottotitoli». Se scegli «Non ora» puoi avviarli più tardi dall'icona vicino "
                 "all'orologio.", 11, INK, wrap=400, pady=(14, 0))
+    _label(win, "La riunione viene registrata e conservata sul server dell'ufficio per scrivere il verbale. "
+                "Avvisa i partecipanti.", 10, MUTED, wrap=400, pady=(8, 0))
     out = {"start": False}
 
     def go(val: bool):

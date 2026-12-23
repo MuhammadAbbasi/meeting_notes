@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 
@@ -123,3 +124,41 @@ def test_deadlines_are_resolved_from_the_meeting_date_not_today():
     ts = datetime(2026, 12, 1, 17, 30).timestamp()
     user = syn.build_messages([{**SEGS[0], "ts": ts}], "old")[1]["content"]
     assert "Today's Date: 2026-12-01" in user
+
+
+def _wav(path, seconds):
+    import wave
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\0\0" * int(16000 * seconds))
+
+
+def test_refine_with_audio_sends_each_stretch_with_its_draft(tmp_path):
+    """Whisper's rows for one file are grouped into <=28 s stretches; the audio model returns the corrected text."""
+    _wav(tmp_path / "Sara.wav", 60)
+    rows = [{"speaker": "Sara", "file": "Sara.wav", "start": 1.0, "end": 4.0, "ts": 101.0, "rms": 0.02, "text": "la colla viene registrata"},
+            {"speaker": "Sara", "file": "Sara.wav", "start": 5.0, "end": 9.0, "ts": 105.0, "rms": 0.03, "text": "devi chiedere il consenso"},
+            {"speaker": "Sara", "file": "Sara.wav", "start": 40.0, "end": 43.0, "ts": 140.0, "rms": 0.02, "text": "grazie a tutti"},
+            {"speaker": "Gabriele", "text": "live row without audio", "ts": 120.0}]
+    calls = []
+
+    def ask(b64, draft):
+        calls.append((len(base64.b64decode(b64)), draft))
+        return draft.replace("colla", "call")
+
+    out = syn.refine_with_audio(rows, tmp_path, ask=ask)
+    assert [c[1] for c in calls] == ["la colla viene registrata devi chiedere il consenso", "grazie a tutti"]
+    assert 44 + 2 * 16000 * 8 < calls[0][0] < 44 + 2 * 16000 * 10      # 0.4 s padding around 1.0-9.0 s
+    assert [r["text"] for r in out] == ["la call viene registrata devi chiedere il consenso", "live row without audio", "grazie a tutti"]
+    assert out[0]["end"] == 9.0 and out[0]["rms"] == 0.03
+
+
+def test_refine_keeps_the_draft_when_the_audio_model_invents_or_fails(tmp_path):
+    """Tested on the server: alone, the audio model makes up sentences; a much longer answer is not trusted."""
+    _wav(tmp_path / "Sara.wav", 10)
+    rows = [{"speaker": "Sara", "file": "Sara.wav", "start": 1.0, "end": 3.0, "ts": 1.0, "rms": 0.02, "text": "grazie a tutti"}]
+    long = lambda b64, d: "grazie a tutti " + "vorrei fare un viaggio in Giappone ma non so da dove cominciare " * 2
+    assert syn.refine_with_audio(rows, tmp_path, ask=long)[0]["text"] == "grazie a tutti"
+
+    def boom(b64, d):
+        raise syn.SynthesisUnavailable("down")
+    assert syn.refine_with_audio(rows, tmp_path, ask=boom)[0]["text"] == "grazie a tutti"

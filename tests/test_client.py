@@ -174,3 +174,74 @@ def test_strip_status_is_plain_language():
     assert friendly_state("reconnecting (ConnectionRefusedError)", "daily") == "Riconnessione al server…"
     assert friendly_state("stopped", "daily").startswith("Fermo.")
     assert friendly_state("stopped: your name is in use on another PC (change it in config.json)", "d").startswith("Stopped: your name")
+
+
+def _f32(seconds, amp=0.1):
+    return (np.ones(int(16000 * seconds), np.float32) * amp).tobytes()
+
+
+def test_minute_backup_writes_one_file_per_minute_cut_at_a_pause(tmp_path):
+    """Each minute goes to disk at once, cut at the quietest moment near the minute so words are not split;
+    names are the start time in ms and follow on without gaps."""
+    import wave
+    from client.backup import MinuteBackup
+    b = MinuteBackup(tmp_path, clock=lambda: 1000.0 + 0.5)
+    for i in range(130):                                        # 65 s in 0.5 s blocks, a pause at 57-58 s
+        b.add(_f32(0.5, 0.0 if i in (114, 115) else 0.1))
+    files = sorted(tmp_path.glob("*.wav"))
+    assert [f.stem for f in files] == ["1000000"]
+    with wave.open(str(files[0])) as w:
+        assert 57.0 <= w.getnframes() / 16000 <= 58.0
+    b.flush()
+    files = sorted(tmp_path.glob("*.wav"))
+    with wave.open(str(files[0])) as w0, wave.open(str(files[1])) as w1:
+        assert int(files[1].stem) == 1000000 + round(w0.getnframes() / 16)
+        assert (w0.getnframes() + w1.getnframes()) == 65 * 16000
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_uploader_sends_waiting_minutes_and_keeps_them_while_the_hub_is_down(tmp_path):
+    """A minute is deleted from this PC only after the hub has stored it; with the hub unreachable the files
+    wait and go up later, oldest first."""
+    from client.backup import Uploader
+    folder = tmp_path / "2026-12-23_1000_Plant" / "Pietro Artale"
+    folder.mkdir(parents=True)
+    for ms in (2000, 1000):
+        (folder / f"{ms}.wav").write_bytes(b"RIFF....WAVE" + bytes(10))
+    sent, up = [], {"ok": False}
+
+    def put(url, body):
+        if not up["ok"]:
+            raise OSError("hub unreachable")
+        sent.append(url)
+
+    u = Uploader(tmp_path, lambda: "http://hub:8085", put=put)
+    assert u.upload_pending() == 0 and len(list(folder.glob("*.wav"))) == 2
+    up["ok"] = True
+    assert u.drain(timeout=5) is True
+    assert sent == ["http://hub:8085/api/meetings/2026-12-23_1000_Plant/audio/Pietro%20Artale/1000",
+                    "http://hub:8085/api/meetings/2026-12-23_1000_Plant/audio/Pietro%20Artale/2000"]
+    assert not list(folder.glob("*.wav"))
+
+
+def test_hublink_keeps_recording_the_backup_while_disconnected():
+    """Audio is read and backed up even when the hub cannot be reached, so an outage loses nothing."""
+    import threading
+    import time
+    from client.hub_link import HubLink
+
+    class Mic:
+        def read(self, timeout=0.5):
+            time.sleep(0.01); return _f32(0.1)
+
+    class Rec:
+        def __init__(self): self.n, self.flushed = 0, False
+        def add(self, data): self.n += 1
+        def flush(self): self.flushed = True
+
+    rec = Rec()
+    link = HubLink("ws://127.0.0.1:1/ws/daily/Muhammad", Mic(), lambda m: None, backup=rec)
+    threading.Thread(target=link.run, daemon=True).start()
+    time.sleep(0.6)
+    link.stop()
+    assert rec.n >= 10 and rec.flushed

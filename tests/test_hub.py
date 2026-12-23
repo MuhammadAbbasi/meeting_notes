@@ -681,3 +681,30 @@ def test_dashboard_overview_renders_without_odoo():
     odoo = html[html.index("async function loadOdooProjects()"):html.index("async function saveSettings()")]
     assert "renderOverview();" in load and "fill();" in load and "typeof prev" in load
     assert "renderOverview" not in odoo
+
+
+def test_agent_uploads_each_minute_of_audio_as_a_backup(client, tmp_path):
+    """Long meetings: every minute of each person's audio is stored as its own file, so a dropped
+    connection or a crash loses at most the minute in progress. Uploading the same minute twice is harmless."""
+    import io as _io
+    import wave as _wave
+    buf = _io.BytesIO()
+    with _wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(b"\0\0" * 16000)
+    wav = buf.getvalue()
+    url = "/api/meetings/2026-12-23_1000_Plant/audio/Pietro Artale/1796378400000"
+    assert client.put(url, content=wav).json() == {"ok": True}
+    assert client.put(url, content=wav).status_code == 200
+    saved = tmp_path / "audio" / "2026-12-23_1000_Plant" / "chunks" / "Pietro_Artale" / "1796378400000.wav"
+    assert saved.read_bytes() == wav
+    assert client.put(url, content=b"not audio").status_code == 400
+    assert client.put("/api/meetings/2026-12-23_1000_Plant/audio/x/abc", content=wav).status_code in (400, 404, 422)
+    assert client.put("/api/meetings/bad id!/audio/Pietro/1", content=wav).status_code in (400, 404)
+
+
+def test_dashboard_shows_how_much_space_the_recordings_take(client, tmp_path):
+    (tmp_path / "audio" / "m1" / "chunks" / "Sara").mkdir(parents=True)
+    (tmp_path / "audio" / "m1" / "Sara.wav").write_bytes(b"x" * 1000)
+    (tmp_path / "audio" / "m1" / "chunks" / "Sara" / "1.wav").write_bytes(b"x" * 500)
+    st = client.get("/api/settings", auth=AUTH).json()["status"]
+    assert st["recordings_bytes"] == 1500 and st["disk_free_bytes"] > 0

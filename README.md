@@ -39,7 +39,7 @@ an NVIDIA GPU with ≥ 8 GB VRAM (16 GB recommended for 10 concurrent streams + 
 git clone https://github.com/MuhammadAbbasi/meeting_notes.git
 cd meeting_notes
 copy .env.example .env        # edit: WHISPER_MODEL, OLLAMA_MODEL, ODOO_* (Odoo is optional)
-ollama list                   # OLLAMA_MODEL must be one of these; else: ollama pull qwen3.5:9b
+ollama list                   # OLLAMA_MODEL must be one of these; else: ollama pull gemma4:12b
 docker compose up -d --build
 docker compose logs -f whisperlive   # first start downloads the Whisper model (minutes)
 curl http://localhost:8085/health    # {"status":"ok","transcriber":"whisperlive","rooms":0}
@@ -111,7 +111,7 @@ first-run default that the dashboard overrides (`data/settings.json`).
 | `TRANSCRIBER` | `whisperlive` | `mock` for development without a GPU |
 | `WHISPERLIVE_URL` | `ws://whisperlive:9090` | upstream transcriber |
 | `DEDUP_HOLD_S` / `DEDUP_WINDOW_S` / `DEDUP_SIMILARITY` | `2.5` / `8.0` / `0.78` | cross-talk suppression, see CONTRACTS §1.5 |
-| `OLLAMA_URL` / `OLLAMA_MODEL` | `http://host.docker.internal:11434` / `qwen3.5:9b` | minutes LLM (the host's own Ollama) |
+| `OLLAMA_URL` / `OLLAMA_MODEL` | `http://host.docker.internal:11434` / `gemma4:12b` | minutes LLM (the host's own Ollama); a model that hears audio (gemma4) also re-listens to correct Whisper |
 | `ODOO_URL`, `ODOO_DB`, `ODOO_USER`, `ODOO_API_KEY`, `ODOO_PROJECT_ID` | empty | leave empty to only save minutes locally |
 | `SPEAKER_ALIASES` | empty | JSON, e.g. `{"Ginadomenico":"Gian Domenico Bianchi"}` to map caption names to Odoo users |
 | `DATA_DIR` | `/app/data/meetings` | transcripts and minutes (mounted to `./data/meetings`) |
@@ -171,12 +171,21 @@ python client\office_agent.py
 
 ### Finalize
 
-Click *Finalize* (strip or tray) at the end. The hub reads the meeting's transcript, asks Ollama
-for minutes with sections *Executive Summary*, *Consolidated Discussion by Topic*, *Key Decisions*
+Every meeting is recorded and kept on the server (`data/meetings/audio/<id>/`, about 115 MB per person
+per hour), so minutes can be regenerated later with a better model (*Rigenera verbale* in the dashboard).
+The agent also saves each minute of audio on the PC and uploads it to the server: if the network drops
+or the PC crashes in a long meeting, at most the minute in progress is lost, and minutes recorded while
+the server was unreachable are sent as soon as it is back. The start popup tells people the meeting is
+recorded; let the participants know.
+
+Click *Finalize* (strip or tray) at the end. The agent first sends any minutes still waiting, then the hub
+transcribes the full recording with Whisper, lets `gemma4:12b` re-listen to each stretch to correct
+misheard words, and asks it for
+minutes with sections *Executive Summary*, *Consolidated Discussion by Topic*, *Key Decisions*
 and an *Action Items* table, saves `data/meetings/<id>.minutes.md`, and, if Odoo is configured,
 creates `[Meeting Notes] <id> (<date>)` as a `project.task` assigned to all participants plus one
 sub-task per action item assigned to the owner (name matched to Odoo users exactly, by first
-name, by alias, or fuzzily). The LLM step can take a few minutes on a 9B model; the status line
+name, by alias, or fuzzily). This takes a few minutes (about 2 for a 6-minute call on the office GPU); the status line
 tells you when it is done. If Ollama is unreachable the file contains the plain transcript.
 
 ## 3. Development and testing (no GPU needed)

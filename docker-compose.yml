@@ -42,7 +42,7 @@ services:
       WHISPER_MODEL: ${WHISPER_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}
       # Ollama already runs on the Docker host; host.docker.internal resolves to it on Docker Desktop and via extra_hosts on Linux
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma4:12b}
       ODOO_URL: ${ODOO_URL:-}
       ODOO_DB: ${ODOO_DB:-}
       ODOO_USER: ${ODOO_USER:-}
