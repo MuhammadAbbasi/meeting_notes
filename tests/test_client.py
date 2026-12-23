@@ -245,3 +245,32 @@ def test_hublink_keeps_recording_the_backup_while_disconnected():
     time.sleep(0.6)
     link.stop()
     assert rec.n >= 10 and rec.flushed
+
+
+@pytest.mark.parametrize("reason,enter_ends", [("idle", False), ("empty", False), ("manual", True)])
+def test_end_meeting_prompt_centred_and_enter_only_when_asked(reason, enter_ends, monkeypatch):
+    """The app opens this prompt by itself (silence, everyone left): it must be centred and focused, and an
+    Enter typed into a chat must not end the meeting. When the user clicked Termina, Enter confirms."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.syspath_prepend("client")  # the agent's modules import each other by bare name, as in the exe
+    from setup_dialog import ask_end_meeting
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    seen = {}
+
+    def probe():
+        win = [c for c in root.winfo_children() if isinstance(c, tk.Toplevel)][-1]
+        win.update_idletasks()
+        seen["centre_x"] = abs(win.winfo_x() + win.winfo_width() // 2 - win.winfo_screenwidth() // 2)
+        win.event_generate("<Return>")
+        root.after(200, lambda: win.winfo_exists() and win.event_generate("<Escape>"))
+
+    root.after(300, probe)
+    root.after(5000, lambda: [c.destroy() for c in root.winfo_children()])  # never hang the suite
+    choice = ask_end_meeting(root, "test", reason)
+    root.destroy()
+    assert seen["centre_x"] < 20
+    assert choice == ("finalize" if enter_ends else "cancel")

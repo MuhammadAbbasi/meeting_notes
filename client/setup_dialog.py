@@ -295,10 +295,10 @@ def ask_end_meeting(parent: tk.Misc, meeting_id: str, reason: str = "manual") ->
         "scheduled": "L'orario previsto su Odoo per questa riunione è terminato.",
     }
     win = tk.Toplevel(parent)
+    win.withdraw()
     win.title("Termina riunione")
     win.configure(bg=BG, padx=24, pady=20)
     win.resizable(False, False)
-    win.attributes("-topmost", True)
     set_window_icon(win)
     _label(win, f"Terminare la riunione “{meeting_id}”?", 13, bold=True)
     msg = (f"{reasons[reason]} " if reason in reasons else "") + "Vuoi fermare lo strumento e generare il verbale?"
@@ -314,8 +314,11 @@ def ask_end_meeting(parent: tk.Misc, meeting_id: str, reason: str = "manual") ->
     _button(btns, "Ferma e genera", lambda: pick("finalize"), True).pack(side="right")
     _button(btns, "Ferma soltanto", lambda: pick("stop"), False).pack(side="right", padx=(0, 6))
     _button(btns, "Annulla", lambda: pick("cancel"), False).pack(side="right", padx=(0, 6))
-    win.bind("<Return>", lambda e: pick("finalize"))
+    if reason == "manual":  # asked by the app itself, it pops up mid-typing: Enter must not end the meeting
+        win.bind("<Return>", lambda e: pick("finalize"))
     win.bind("<Escape>", lambda e: pick("cancel"))
+    win.protocol("WM_DELETE_WINDOW", lambda: pick("cancel"))
+    _bring_to_front(win, 434)
     win.grab_set()
     parent.wait_window(win)
     return out["choice"]
