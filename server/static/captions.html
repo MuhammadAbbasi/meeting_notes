@@ -30,6 +30,7 @@ header h1 { font-size: 22px; line-height: 28px; font-weight: 400; margin: 0; ove
   border: 1px solid var(--outline-var); color: var(--on-var); }
 .chip.ok { background: var(--ok-c); color: var(--ok); border-color: transparent; }
 .chip.err { background: var(--error-c); color: var(--error); border-color: transparent; }
+.chip:not(.ok) .pulse { animation: none; }
 .chip .pulse { width: 8px; height: 8px; border-radius: 4px; background: currentColor; animation: pulse 1.6s infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 #roster { display: flex; gap: 4px; flex: 1; justify-content: flex-end; flex-wrap: wrap; }
@@ -95,7 +96,7 @@ const MEETING = "__MEETING_ID__";
 const $ = s => document.querySelector(s);
 const log = $("#log");
 const partials = new Map();  // speaker -> <p> showing their in-progress sentence
-let lastTurn = null, roster = null, ws = null, attempt = 0, retryTimer = null;
+let lastTurn = null, roster = null, ws = null, attempt = 0, retryTimer = null, online = false;
 $("#title").textContent = MEETING;
 
 const hue = n => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
@@ -143,15 +144,20 @@ function retract(speaker) {
 }
 function setRoster(speakers) {
   if (roster) {
-    for (const s of speakers) if (!roster.includes(s)) snack(`${s} joined`);
-    for (const s of roster) if (!speakers.includes(s)) snack(`${s} left`);
+    for (const s of speakers) if (!roster.includes(s)) snack(`${s} è entrato nella riunione`);
+    for (const s of roster) if (!speakers.includes(s)) snack(`${s} ha lasciato la riunione`);
   }
   roster = speakers;
   $("#roster").replaceChildren(...speakers.map(s => avatar(s)));
+  if (online) setStatus(true);
 }
-function setStatus(live, text) {
-  $("#status").className = "chip " + (live ? "ok" : "err"); $("#status-text").textContent = text;
-  $("#conn").hidden = live;
+// "In diretta" only while someone is actually speaking; a connected page on an ended meeting says so
+function setStatus(connected, text) {
+  online = connected;
+  const live = connected && roster && roster.length > 0;
+  $("#status").className = "chip " + (live ? "ok" : connected ? "" : "err");
+  $("#status-text").textContent = connected ? (live ? "In diretta" : "Nessuno sta parlando") : text;
+  $("#conn").hidden = connected;
 }
 
 // ---- history first, then live; on every reconnect the history is reloaded so nothing is missed ----
@@ -166,7 +172,7 @@ function connect() {
   clearTimeout(retryTimer);
   const proto = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${proto}://${location.host}/listen/${encodeURIComponent(MEETING)}`);
-  ws.onopen = async () => { attempt = 0; setStatus(true, "In diretta"); try { await loadHistory(); } catch (e) {} };
+  ws.onopen = async () => { attempt = 0; setStatus(true); try { await loadHistory(); } catch (e) {} };
   ws.onclose = () => {
     // exponential backoff with jitter, so a room full of screens doesn't reconnect in the same instant
     const delay = Math.min(15000, 1000 * 2 ** attempt++) * (0.5 + Math.random() / 2);
