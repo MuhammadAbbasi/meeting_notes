@@ -120,7 +120,7 @@ sends nothing.
 ### 1.5 Cross-talk suppression (hub-internal, affects 1.1)
 
 Two completed captions from *different* speakers whose absolute times (`ts`) differ by at most
-`DEDUP_WINDOW_S` (2.0) and whose normalized texts have similarity ≥ `DEDUP_SIMILARITY` (0.78),
+`DEDUP_WINDOW_S` (8.0) and whose normalized texts have similarity ≥ `DEDUP_SIMILARITY` (0.78),
 both with ≥ 4 words, are the same utterance heard by two mics: the one with the higher `rms`
 is emitted, the other retracted. Equal `rms` → the first to arrive wins.
 

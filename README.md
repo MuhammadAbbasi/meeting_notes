@@ -110,7 +110,7 @@ first-run default that the dashboard overrides (`data/settings.json`).
 | `ADMIN_PASSWORD` | empty (dashboard disabled) | password for `/dashboard` and all settings/upload endpoints |
 | `TRANSCRIBER` | `whisperlive` | `mock` for development without a GPU |
 | `WHISPERLIVE_URL` | `ws://whisperlive:9090` | upstream transcriber |
-| `DEDUP_HOLD_S` / `DEDUP_WINDOW_S` / `DEDUP_SIMILARITY` | `2.5` / `2.0` / `0.78` | cross-talk suppression, see CONTRACTS §1.5 |
+| `DEDUP_HOLD_S` / `DEDUP_WINDOW_S` / `DEDUP_SIMILARITY` | `2.5` / `8.0` / `0.78` | cross-talk suppression, see CONTRACTS §1.5 |
 | `OLLAMA_URL` / `OLLAMA_MODEL` | `http://host.docker.internal:11434` / `qwen3.5:9b` | minutes LLM (the host's own Ollama) |
 | `ODOO_URL`, `ODOO_DB`, `ODOO_USER`, `ODOO_API_KEY`, `ODOO_PROJECT_ID` | empty | leave empty to only save minutes locally |
 | `SPEAKER_ALIASES` | empty | JSON, e.g. `{"Ginadomenico":"Gian Domenico Bianchi"}` to map caption names to Odoo users |
@@ -223,7 +223,7 @@ Layout: `server/` hub, transcriber adapters, dedup, Ollama, Odoo · `client/` Wi
 | `error: WhisperLive full` | more than `--max_clients` (20) streams, or sessions left over from dropped connections: restart speech recognition from the dashboard, or raise the limit in `docker-compose.yml` |
 | Captions appear 2–3 s after the sentence ends | expected: `DEDUP_HOLD_S` hold for bleed suppression; set `0` to disable |
 | In a shared room, each person's captions include what others said | the same-room echo filter (Settings, default 5) drops captions that were much louder on another microphone; headsets or one microphone per room avoid it entirely |
-| Two people's identical sentence both kept | they were > 2 s apart or < 4 words; tune `DEDUP_WINDOW_S`, `DEDUP_SIMILARITY` |
+| Two people's identical sentence both kept | they were > 8 s apart or < 4 words; tune `DEDUP_WINDOW_S`, `DEDUP_SIMILARITY` |
 | Finalize says `transcript` instead of `LLM` | Ollama down, model not pulled, or **GPU memory full**: the hub log shows the Ollama error. On the office host, LM Studio / ComfyUI holding a model leaves Ollama with `cudaMalloc failed: out of memory`; unload them (a 9B model needs ~6 GB free) or pick a smaller model in the dashboard. `ollama list` on the host shows what is pulled |
 | Finalize says `saved_locally` | Odoo not configured or unreachable; see hub log, file is in `data/meetings/`. The dashboard shows the reason on hover of the red `local` tag |
 | Dashboard card red | the hub cannot open a TCP connection to that URL: container down, wrong URL, or firewall |

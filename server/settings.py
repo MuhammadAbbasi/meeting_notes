@@ -25,7 +25,7 @@ FIELDS: dict[str, tuple[str, Any, Any]] = {
     "odoo_knowledge_parent": ("ODOO_KNOWLEDGE_PARENT", "Meeting Notes", str),
     "speaker_aliases": ("SPEAKER_ALIASES", {}, dict),
     "dedup_hold_s": ("DEDUP_HOLD_S", 2.5, float),
-    "dedup_window_s": ("DEDUP_WINDOW_S", 2.0, float),
+    "dedup_window_s": ("DEDUP_WINDOW_S", 8.0, float),  # same-room echoes land 2.4-8 s from the original (measured)
     "dedup_similarity": ("DEDUP_SIMILARITY", 0.78, float),
     "noise_floor_rms": ("NOISE_FLOOR_RMS", 0.005, float),
     "partial_commit_s": ("PARTIAL_COMMIT_S", 3.0, float),

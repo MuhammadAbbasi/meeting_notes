@@ -49,6 +49,16 @@ def test_outside_window_not_suppressed():
     assert f.should_emit(frame("B", text, 1003.0, 0.01)) is True
 
 
+def test_default_window_catches_same_room_echo_seconds_later():
+    """Measured on a noisy 6-mic one-room run: the copy on the next speaker's mic lands 2.4-8 s later."""
+    from server.settings import FIELDS
+    text = "We also found a broken fence on the north side after the wind."
+    true, echo = frame("John", text, 1000.0, 0.062), frame("Sara", text, 1005.7, 0.013)
+    f = CrossTalkFilter(window_s=FIELDS["dedup_window_s"][1])
+    f.add(true); f.add(echo)
+    assert f.should_emit(true) is True and f.should_emit(echo) is False
+
+
 def test_different_text_not_suppressed():
     f = CrossTalkFilter()
     a = frame("A", "the drop matches a grid event not a hardware fault", 1000.0, 0.08)
