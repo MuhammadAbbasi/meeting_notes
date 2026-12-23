@@ -474,7 +474,7 @@ dialog .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2
           <li><b>Apri PowerShell</b><span>Premi il tasto Windows, scrivi <i>PowerShell</i> e premi Invio.</span></li>
           <li><b>Incolla questo comando e premi Invio</b>
             <span><span class="cmd"><code id="install-cmd"></code><button class="icon-btn" id="copy-install" title="Copia comando" aria-label="Copia comando"><svg class="i"><use href="#i-copy"/></svg></button></span></span></li>
-          <li><b>Inserisci il tuo nome e scegli la lingua</b><span>La finestra di configurazione si apre da sola. Poi Meeting Captions è nel menu Start e si avvia con Windows.</span></li>
+          <li><b>Inserisci il tuo nome e scegli la lingua</b><span>La finestra di configurazione si apre da sola. Poi Meeting Captions è nel menu Start, si avvia con Windows e si aggiorna da solo quando pubblichi una nuova versione (mai durante una riunione).</span></li>
         </ol>
       </div>
 
@@ -949,15 +949,7 @@ async function loadSettings() {
   $("#agent-sha").textContent = s.agent ? s.agent.sha256 : "nessuna versione caricata";
   $("#ollama-models").innerHTML = s.llm_models.map(m => `<option value="${esc(m)}">`).join("");
   $("#llm-hint").textContent = s.llm_models.length ? `Installati: ${s.llm_models.slice(0, 6).join(", ")}${s.llm_models.length > 6 ? " e altri " + (s.llm_models.length - 6) : ""}` : "Nessun elenco modelli: Ollama non risponde";
-  if (s.odoo_configured) loadOdooProjects();
-}
-async function loadOdooProjects() {
-  try {
-    const r = await api("/api/odoo/projects");
-    $("#odoo-projects").replaceChildren(...(r.projects || []).map(p => {
-      const o = document.createElement("option"); o.value = p.id; o.label = `${p.id} · ${p.name}`; return o;
-    }));
-  } catch (e) {}
+  if (s.odoo_configured) loadOdooProjects();  // not awaited: the overview must not wait for Odoo
   if (dirty && typeof prev !== "undefined" && prev !== current.version && !conflict) {
     let mine = {}; try { mine = myChanges(); } catch (e) {}
     const theirs = Object.keys(loaded).filter(k => !same(current.values[k], loaded[k]));
@@ -972,6 +964,14 @@ async function loadOdooProjects() {
   }
   if (!dirty) fill();
   renderOverview();
+}
+async function loadOdooProjects() {
+  try {
+    const r = await api("/api/odoo/projects");
+    $("#odoo-projects").replaceChildren(...(r.projects || []).map(p => {
+      const o = document.createElement("option"); o.value = p.id; o.label = `${p.id} · ${p.name}`; return o;
+    }));
+  } catch (e) {}
 }
 async function saveSettings() {
   let body;

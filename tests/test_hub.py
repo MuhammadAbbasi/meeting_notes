@@ -671,3 +671,13 @@ def test_finalize_draft_then_publish_edited_markdown(client, monkeypatch):
     pub = client.post("/api/meetings/daily/publish", json={"markdown": "## Executive Summary\nEdited\n"})
     assert pub.status_code == 200 and pub.json()["odoo"]["status"] == "published"
     assert seen["md"] == "## Executive Summary\nEdited\n"
+
+
+def test_dashboard_overview_renders_without_odoo():
+    """Regression: the overview/settings render sat inside loadOdooProjects, so without Odoo the page stayed on 'Verifica del server…'."""
+    from pathlib import Path
+    html = (Path(__file__).parent.parent / "server" / "static" / "dashboard.html").read_text(encoding="utf-8")
+    load = html[html.index("async function loadSettings()"):html.index("async function loadOdooProjects()")]
+    odoo = html[html.index("async function loadOdooProjects()"):html.index("async function saveSettings()")]
+    assert "renderOverview();" in load and "fill();" in load and "typeof prev" in load
+    assert "renderOverview" not in odoo
