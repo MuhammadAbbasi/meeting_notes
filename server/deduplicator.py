@@ -46,6 +46,15 @@ def text_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, na, nb).ratio()
 
 
+def _gap(a: dict, b: dict) -> float:
+    """Seconds between two captions' spans (negative = they overlap). Measuring from the starts alone missed
+    a bleed copy that caught only the tail of a long sentence: it starts late but ends with the original."""
+    def span(f: dict) -> tuple[float, float]:
+        return f["ts"], f["ts"] + max(0.0, float(f.get("end", f["start"])) - float(f["start"]))
+    (a0, a1), (b0, b1) = span(a), span(b)
+    return max(a0, b0) - min(a1, b1)
+
+
 class CrossTalkFilter:
     def __init__(self, window_s: float = 2.0, similarity: float = 0.78, keep_s: float = 20.0) -> None:
         self.window_s, self.similarity, self.keep_s = window_s, similarity, keep_s
@@ -74,7 +83,7 @@ class CrossTalkFilter:
         for i, other in self._frames:
             if other["speaker"] == frame["speaker"]:
                 continue
-            if abs(other["ts"] - frame["ts"]) > self.window_s:
+            if _gap(other, frame) > self.window_s:
                 continue
             if len(normalize_text(other["text"]).split()) < MIN_WORDS:
                 continue

@@ -45,8 +45,8 @@ def test_equal_rms_keeps_first_arrival():
 def test_outside_window_not_suppressed():
     text = "la versione tre della suite va distribuita a tutti i pc"
     f = CrossTalkFilter(window_s=2.0)
-    f.add(frame("A", text, 1000.0, 0.08)); f.add(frame("B", text, 1003.0, 0.01))
-    assert f.should_emit(frame("B", text, 1003.0, 0.01)) is True
+    f.add(frame("A", text, 1000.0, 0.08)); f.add(frame("B", text, 1005.0, 0.01))  # A ends at 1002: 3 s gap
+    assert f.should_emit(frame("B", text, 1005.0, 0.01)) is True
 
 
 def test_default_window_catches_same_room_echo_seconds_later():
@@ -111,3 +111,24 @@ def test_merge_internal_and_remote_drops_echo_and_numbers_remote():
     ]
     merged = merge_internal_and_remote(rows)
     assert [r["speaker"] for r in merged] == ["Muhammad Abbasi", "Remote-1", "Remote-2"]
+
+
+def test_copy_inside_a_long_sentence_is_caught_even_if_it_starts_late():
+    """Live run sim-room6-v7: John's 9 s sentence started at 47.7 s; Sara's mic transcribed only its tail
+    from 52.9 s (8.2 s later, past the window) but it ended at the same moment. Spans overlap: a copy."""
+    from server.settings import FIELDS
+    true = frame("John", "We also found a broken fence on the north side after the wind.", 1000.0, 0.0357, start=47.69)
+    true["end"] = 56.69
+    echo = frame("Sara", "We also found a broken fence on the north side after the end.", 1008.18, 0.0127, start=52.85)
+    echo["end"] = 56.73
+    f = CrossTalkFilter(window_s=FIELDS["dedup_window_s"][1])
+    f.add(true); f.add(echo)
+    assert f.should_emit(true) is True and f.should_emit(echo) is False
+
+
+def test_same_words_said_again_well_after_the_first_sentence_ended_are_kept():
+    text = "Let us move on to the next point on the agenda."
+    first, later = frame("John", text, 1000.0, 0.05), frame("Sara", text, 1011.0, 0.01)  # first ends at 1002
+    f = CrossTalkFilter(window_s=8.0)
+    f.add(first); f.add(later)
+    assert f.should_emit(later) is True
